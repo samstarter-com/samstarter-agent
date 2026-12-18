@@ -1,0 +1,11 @@
+# Build output
+/dist/
+/installer/bin/
+/installer/obj/
+*.exe
+*.msi
+*.wixpdb
+*.wixobj
+*.wixlib
+*.cab
+*.log
