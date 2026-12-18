@@ -35,6 +35,16 @@ Build the executable and MSI from an elevated Windows PowerShell:
 
 The MSI is written to `dist\SamStarterAgent.msi`. In an interactive install, its wizard asks only for a short-lived enrollment code. The company GUID is returned by the Agent API after enrollment. Generate the code in Administration > Summary > Agent enrollment. The MSI defaults to the legacy Agent API URL `https://samstarter.com/agent/api`.
 
+## Publish the repository
+
+Install GitHub CLI and authenticate with an account that can create repositories in the `samstarter-com` organization. From this directory, run:
+
+```powershell
+.\publish.ps1
+```
+
+The script creates `samstarter-com/samstarter-agent` as a private repository if it does not exist, verifies that the working tree is clean, and pushes the current `main` branch without force. To create a public repository instead, pass the `-Visibility Public` parameter.
+
 For an unattended install, provide `ENROLLMENTCODE`; the built-in API URL is used unless `APIURL` is explicitly overridden:
 
 ```powershell
