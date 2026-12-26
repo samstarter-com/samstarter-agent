@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"reflect"
@@ -124,7 +125,7 @@ func (cycle *Cycle) Run(ctx context.Context) (time.Duration, error) {
 		}
 		response, err := cycle.API.PutMachine(ctx, snapshot.Machine)
 		if err != nil {
-			return interval, fmt.Errorf("send machine: %w", err)
+			return interval, fmt.Errorf("send machine: %w", cycle.clearPendingAfterLocalRejection(&state, err))
 		}
 		if !validID(response.UniqueID) {
 			return interval, fmt.Errorf("machine response contains an invalid ID; reconcile before continuing")
@@ -154,7 +155,7 @@ func (cycle *Cycle) Run(ctx context.Context) (time.Duration, error) {
 			return interval, err
 		}
 		if _, err := cycle.API.PutSoftware(ctx, machineID, changes); err != nil {
-			return interval, fmt.Errorf("send software: %w", err)
+			return interval, fmt.Errorf("send software: %w", cycle.clearPendingAfterLocalRejection(&state, err))
 		}
 		state.Software = snapshot.Software
 		if err := cycle.finish(&state); err != nil {
@@ -171,7 +172,7 @@ func (cycle *Cycle) Run(ctx context.Context) (time.Duration, error) {
 		}
 		response, err := cycle.API.PutOperatingSystem(ctx, machineID, snapshot.OperatingSystem)
 		if err != nil {
-			return interval, fmt.Errorf("send operating system: %w", err)
+			return interval, fmt.Errorf("send operating system: %w", cycle.clearPendingAfterLocalRejection(&state, err))
 		}
 		if !validID(response.UniqueID) {
 			return interval, fmt.Errorf("operating system response contains an invalid ID; reconcile before continuing")
@@ -189,7 +190,7 @@ func (cycle *Cycle) Run(ctx context.Context) (time.Duration, error) {
 			return interval, err
 		}
 		if _, err := cycle.API.PutOperationMode(ctx, machineID, state.OperatingSystem.UniqueID, snapshot.OperationMode); err != nil {
-			return interval, fmt.Errorf("send operation mode: %w", err)
+			return interval, fmt.Errorf("send operation mode: %w", cycle.clearPendingAfterLocalRejection(&state, err))
 		}
 		state.OperationMode = &snapshot.OperationMode
 		if err := cycle.finish(&state); err != nil {
@@ -201,7 +202,7 @@ func (cycle *Cycle) Run(ctx context.Context) (time.Duration, error) {
 			return interval, err
 		}
 		if _, err := cycle.API.PutUser(ctx, machineID, *snapshot.User); err != nil {
-			return interval, fmt.Errorf("send user: %w", err)
+			return interval, fmt.Errorf("send user: %w", cycle.clearPendingAfterLocalRejection(&state, err))
 		}
 		if err := cycle.finish(&state); err != nil {
 			return interval, err
@@ -262,7 +263,11 @@ func (cycle *Cycle) monitorProcesses(ctx context.Context, state *State, observed
 			Status:                    status,
 			MachineObservableUniqueID: id,
 		}); err != nil {
-			return fmt.Errorf("send process event: %w", err)
+			var tooLarge *agentapi.RequestBodyTooLargeError
+			if errors.As(err, &tooLarge) {
+				state.RunningProcesses[id] = wasRunning
+			}
+			return fmt.Errorf("send process event: %w", cycle.clearPendingAfterLocalRejection(state, err))
 		}
 		if err := cycle.finish(state); err != nil {
 			return err
@@ -319,6 +324,17 @@ func (cycle *Cycle) finish(state *State) error {
 		return fmt.Errorf("save completed operation: %w", err)
 	}
 	return nil
+}
+
+func (cycle *Cycle) clearPendingAfterLocalRejection(state *State, err error) error {
+	var tooLarge *agentapi.RequestBodyTooLargeError
+	if !errors.As(err, &tooLarge) {
+		return err
+	}
+	if finishErr := cycle.finish(state); finishErr != nil {
+		return fmt.Errorf("%w (also failed to clear the pending operation: %v)", err, finishErr)
+	}
+	return err
 }
 
 func validID(value string) bool {

@@ -324,16 +324,19 @@ func main() {
 		if err != nil {
 			return fmt.Errorf("load agent state: %w", err)
 		}
-		if state.AgentCredential == "" || state.CredentialExpiresAt.Before(time.Now().Add(5*time.Minute)) {
+		adoptionNeedsEnrollment := adoptedMachineID != "" && state.DeviceID != adoptedMachineID
+		if state.AgentCredential == "" || state.CredentialExpiresAt.Before(time.Now().Add(5*time.Minute)) || adoptionNeedsEnrollment {
 			if strings.TrimSpace(settings.EnrollmentCode) == "" {
 				return errors.New("a current enrollment code is required; generate one in Administration")
 			}
-			machineID := ""
-			if state.Machine != nil {
-				machineID = state.Machine.UniqueID
-			}
-			if state.DeviceID != "" {
-				machineID = state.DeviceID
+			machineID := adoptedMachineID
+			if machineID == "" {
+				if state.Machine != nil {
+					machineID = state.Machine.UniqueID
+				}
+				if state.DeviceID != "" {
+					machineID = state.DeviceID
+				}
 			}
 			enrollment, err := client.Enroll(ctx, agentapi.EnrollmentRequest{
 				EnrollmentCode:  settings.EnrollmentCode,

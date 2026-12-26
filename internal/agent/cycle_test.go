@@ -26,15 +26,16 @@ func (fakeCollector) Collect(context.Context) (Snapshot, error) {
 }
 
 type fakeAPI struct {
-	softwareCalls int
-	machineCalls  int
-	heartbeats    int
-	processCalls  int
-	processEvents []agentapi.Process
-	machineIDs    []string
-	failSoftware  bool
-	mode          agentapi.OperationMode
-	data          agentapi.DataResponse
+	softwareCalls     int
+	machineCalls      int
+	heartbeats        int
+	processCalls      int
+	processEvents     []agentapi.Process
+	machineIDs        []string
+	failSoftware      bool
+	oversizedSoftware bool
+	mode              agentapi.OperationMode
+	data              agentapi.DataResponse
 }
 
 func (api *fakeAPI) PutMachine(_ context.Context, machine agentapi.Machine) (agentapi.Response, error) {
@@ -59,6 +60,9 @@ func (api *fakeAPI) GetData(context.Context, string) (agentapi.DataResponse, err
 }
 func (api *fakeAPI) PutSoftware(context.Context, string, []agentapi.SoftwareChange) (agentapi.Response, error) {
 	api.softwareCalls++
+	if api.oversizedSoftware {
+		return agentapi.Response{}, &agentapi.RequestBodyTooLargeError{Size: 5 << 20, Limit: 4 << 20}
+	}
 	if api.failSoftware {
 		return agentapi.Response{}, errors.New("connection lost")
 	}
@@ -208,5 +212,26 @@ func TestCycleDoesNotRetryUncertainSoftware(t *testing.T) {
 	}
 	if api.softwareCalls != 1 {
 		t.Fatalf("software was retried %d times", api.softwareCalls)
+	}
+}
+
+func TestCycleClearsPendingForRequestRejectedBeforeSending(t *testing.T) {
+	api := &fakeAPI{oversizedSoftware: true}
+	store := FileStore{Path: filepath.Join(t.TempDir(), "state.json")}
+	cycle := Cycle{CompanyID: "company", APIBaseURL: "http://test", Collector: fakeCollector{}, API: api, Store: store}
+	if _, err := cycle.Run(context.Background()); err == nil {
+		t.Fatal("expected oversized request error")
+	}
+	state, err := store.Load()
+	if err != nil || state.Pending != "" {
+		t.Fatalf("known local rejection left operation pending: %+v, %v", state, err)
+	}
+
+	api.oversizedSoftware = false
+	if _, err := cycle.Run(context.Background()); err != nil {
+		t.Fatalf("cycle did not recover after local rejection: %v", err)
+	}
+	if api.softwareCalls != 2 {
+		t.Fatalf("expected retry after local rejection, got %d calls", api.softwareCalls)
 	}
 }

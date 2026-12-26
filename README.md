@@ -106,10 +106,12 @@ The API can commit a request before the response is lost, and software requests 
 
 For a local Agent API database where the machine row exists but the saved machine GUID differs, run `tools\Repair-LocalMachineGuid.ps1` from an elevated PowerShell. It verifies a loopback API, SQL readiness, and matching company/machine snapshot fields, backs up the state file, updates only the saved GUID, then restarts the service. This triggers another collection cycle and sends real inventory to the configured endpoint. It is intended only for the local Compose database and does not resolve other pending operations.
 
+The Agent API rejects request bodies larger than 4 MiB. The agent checks this limit before sending; a locally rejected request cannot have changed server state, so its pending marker is cleared and the operation can be retried after correcting the payload.
+
 ## Known gaps
 
 - Live WMI process/event and Windows Service Control Manager behavior still requires validation on a real Windows workstation.
 - Short-lived processes can be missed by polling-based process snapshots when they start and stop between collection cycles.
-- Adopting an existing machine requires `-adopt-machine-id`; the server-side machine must belong to the configured company.
+- Adopting an existing machine requires `-adopt-machine-id`; the agent enrolls its credential for that GUID, and the server-side machine must be enabled and belong to the enrollment code's company.
 - Automatic reconciliation only confirms uncertain machine registration with a heartbeat. Software and other partially completed operations remain intentionally blocked until they are manually reconciled.
 - Synchronous WMI collection can delay service shutdown if Windows does not return promptly.
