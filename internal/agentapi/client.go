@@ -18,6 +18,7 @@ import (
 )
 
 const EmptyID = "00000000-0000-0000-0000-000000000000"
+const maxRequestBodyBytes = 4 << 20
 
 type Client struct {
 	baseURL    string
@@ -148,6 +149,15 @@ type APIError struct {
 	Message string
 }
 
+type RequestBodyTooLargeError struct {
+	Size  int
+	Limit int
+}
+
+func (err *RequestBodyTooLargeError) Error() string {
+	return fmt.Sprintf("agent API request body is %d bytes; maximum is %d bytes", err.Size, err.Limit)
+}
+
 func (err *APIError) Error() string {
 	return fmt.Sprintf("agent API returned code %d: %s", err.Code, err.Message)
 }
@@ -175,6 +185,9 @@ func (client *Client) Enroll(ctx context.Context, request EnrollmentRequest) (En
 	if err != nil {
 		return result, fmt.Errorf("encode enrollment request: %w", err)
 	}
+	if err := validateRequestBodySize(len(body)); err != nil {
+		return result, err
+	}
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, client.baseURL+"/enrollment/start?api-version=1.0", bytes.NewReader(body))
 	if err != nil {
 		return result, fmt.Errorf("create enrollment request: %w", err)
@@ -186,10 +199,13 @@ func (client *Client) Enroll(ctx context.Context, request EnrollmentRequest) (En
 		return result, fmt.Errorf("send enrollment request: %w", err)
 	}
 	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return result, fmt.Errorf("agent enrollment returned HTTP %d", response.StatusCode)
+	}
 	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
 		return result, fmt.Errorf("decode enrollment response: %w", err)
 	}
-	if response.StatusCode == http.StatusUnauthorized || result.Code != 0 || result.CompanyUniqueID == "" || result.MachineUniqueID == "" || result.Credential == "" {
+	if result.Code != 0 || result.CompanyUniqueID == "" || result.MachineUniqueID == "" || result.Credential == "" {
 		return result, fmt.Errorf("agent enrollment failed")
 	}
 	return result, nil
@@ -263,6 +279,9 @@ func (client *Client) request(ctx context.Context, method, endpoint string, payl
 		if err != nil {
 			return fmt.Errorf("encode request: %w", err)
 		}
+		if err := validateRequestBodySize(len(encoded)); err != nil {
+			return err
+		}
 		encodedBody = encoded
 		body = bytes.NewReader(encoded)
 	}
@@ -309,6 +328,13 @@ func (client *Client) request(ctx context.Context, method, endpoint string, payl
 	}
 	if apiResponse != nil && apiResponse.Code != 0 {
 		return &APIError{Code: apiResponse.Code, Message: apiResponse.Message}
+	}
+	return nil
+}
+
+func validateRequestBodySize(size int) error {
+	if size > maxRequestBodyBytes {
+		return &RequestBodyTooLargeError{Size: size, Limit: maxRequestBodyBytes}
 	}
 	return nil
 }

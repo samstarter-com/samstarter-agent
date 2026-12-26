@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -126,5 +127,47 @@ func TestPutSoftwareReportsAPIErrors(t *testing.T) {
 	response, err := client.PutSoftware(context.Background(), "machine-id", []SoftwareChange{{Software: Software{Name: "Example"}, Status: 1}})
 	if err == nil || response.Code != 22 {
 		t.Fatalf("expected API error, got %+v, %v", response, err)
+	}
+}
+
+func TestPutSoftwareRejectsOversizedRequestBeforeSending(t *testing.T) {
+	var requests int
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requests++
+		writer.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	client, err := New(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = client.PutSoftware(context.Background(), "machine-id", []SoftwareChange{{
+		Software: Software{Name: strings.Repeat("x", maxRequestBodyBytes)},
+		Status:   1,
+	}})
+	var tooLarge *RequestBodyTooLargeError
+	if !errors.As(err, &tooLarge) || tooLarge.Limit != maxRequestBodyBytes || tooLarge.Size <= tooLarge.Limit {
+		t.Fatalf("expected oversized body error, got %v", err)
+	}
+	if requests != 0 {
+		t.Fatalf("oversized request reached the server %d times", requests)
+	}
+}
+
+func TestEnrollReportsHTTPServiceErrors(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.WriteHeader(http.StatusInternalServerError)
+		_, _ = writer.Write([]byte("service unavailable"))
+	}))
+	defer server.Close()
+	client, err := New(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = client.Enroll(context.Background(), EnrollmentRequest{EnrollmentCode: "code"})
+	if err == nil || !strings.Contains(err.Error(), "HTTP 500") {
+		t.Fatalf("expected HTTP 500 enrollment error, got %v", err)
 	}
 }
